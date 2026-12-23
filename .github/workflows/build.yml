@@ -14,6 +14,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Accept Android licenses
+        run: yes | sdkmanager --licenses || true
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.7'
@@ -120,7 +124,6 @@ jobs:
           import android.provider.Settings
           import android.view.Gravity
           import android.view.View
-          import android.view.ViewGroup
           import android.view.WindowManager
           import android.widget.AdapterView
           import android.widget.ArrayAdapter
@@ -131,6 +134,8 @@ jobs:
           import android.widget.Spinner
           import android.widget.TextView
           import android.widget.Toast
+          import com.google.mlkit.nl.languageid.LanguageIdentification
+          import com.google.mlkit.nl.translate.TranslateLanguage
           import com.google.mlkit.nl.translate.Translation
           import com.google.mlkit.nl.translate.TranslatorOptions
 
@@ -257,21 +262,53 @@ jobs:
 
               private fun downloadModels() {
                   val tg = CODES[sp.getInt("tgt", 0)]
-                  val src = when (sp.getInt("script", 0)) {
-                      1 -> "zh"
-                      2 -> "ja"
-                      3 -> "ko"
-                      else -> "en"
-                  }
-                  if (src == tg) {
-                      toast("Ngôn ngữ nguồn và đích trùng nhau")
+                  val script = sp.getInt("script", 0)
+                  if (script != 0) {
+                      val srcTag = when (script) {
+                          1 -> "zh"
+                          2 -> "ja"
+                          3 -> "ko"
+                          else -> "en"
+                      }
+                      val src = TranslateLanguage.fromLanguageTag(srcTag)
+                      if (src == null) {
+                          toast("Ngôn ngữ nguồn không được hỗ trợ")
+                          return
+                      }
+                      if (srcTag == tg) {
+                          toast("Ngôn ngữ nguồn và đích trùng nhau")
+                          return
+                      }
+                      toast("Đang tải gói dịch $srcTag → $tg...")
+                      val tr = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(src).setTargetLanguage(tg).build())
+                      tr.downloadModelIfNeeded()
+                          .addOnSuccessListener { toast("Đã tải xong gói dịch $srcTag → $tg") }
+                          .addOnFailureListener { toast("Tải thất bại, hãy kiểm tra mạng") }
                       return
                   }
-                  toast("Đang tải gói dịch...")
-                  val tr = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(src).setTargetLanguage(tg).build())
-                  tr.downloadModelIfNeeded()
-                      .addOnSuccessListener { toast("Đã tải xong gói dịch " + src + " sang " + tg) }
-                      .addOnFailureListener { toast("Tải thất bại, hãy kiểm tra mạng") }
+                  toast("Đang nhận dạng ngôn ngữ Latin để tải gói phù hợp...")
+                  LanguageIdentification.getClient()
+                      .identifyLanguage("Hello, this is a sample subtitle text to detect language.")
+                      .addOnSuccessListener { c ->
+                          val detected = if (c == "und") "en" else c
+                          val src = TranslateLanguage.fromLanguageTag(detected)
+                          if (src == null) {
+                              toast("Không hỗ trợ ngôn ngữ $detected")
+                              return@addOnSuccessListener
+                          }
+                          if (detected == tg) {
+                              toast("Ngôn ngữ nguồn và đích trùng nhau")
+                              return@addOnSuccessListener
+                          }
+                          toast("Ngôn ngữ nhận dạng: $detected. Đang tải gói $detected → $tg...")
+                          val tr = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(src).setTargetLanguage(tg).build())
+                          tr.downloadModelIfNeeded()
+                              .addOnSuccessListener { toast("Đã tải xong gói dịch $detected → $tg") }
+                              .addOnFailureListener { toast("Tải thất bại, hãy kiểm tra mạng") }
+                      }
+                      .addOnFailureListener {
+                          toast("Không nhận dạng được ngôn ngữ, thử lại sau")
+                      }
               }
 
               private fun previewBox() {
@@ -644,7 +681,13 @@ jobs:
           EOF
 
       - name: Build APK
-        run: gradle assembleDebug --no-daemon
+        run: |
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --no-daemon
+          else
+            gradle assembleDebug --no-daemon
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: dich-phu-de-apk
