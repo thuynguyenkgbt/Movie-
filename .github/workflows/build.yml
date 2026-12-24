@@ -115,6 +115,7 @@ jobs:
           import android.content.Intent
           import android.graphics.Color
           import android.graphics.PixelFormat
+          import android.graphics.Typeface
           import android.media.projection.MediaProjectionManager
           import android.net.Uri
           import android.os.Build
@@ -204,6 +205,37 @@ jobs:
                   root.addView(sb)
               }
 
+              // Nút chọn dạng chip (giống ảnh)
+              private fun chipGroup(root: LinearLayout, title: String, options: Array<String>, key: String, def: Int, onChange: ((Int) -> Unit)? = null) {
+                  root.addView(label(title))
+                  val row = LinearLayout(this)
+                  row.orientation = LinearLayout.HORIZONTAL
+                  val cur = sp.getInt(key, def)
+                  val btns = ArrayList<Button>()
+                  for (i in options.indices) {
+                      val b = Button(this)
+                      b.text = options[i]
+                      b.isAllCaps = false
+                      b.setPadding(dp(10), dp(6), dp(10), dp(6))
+                      val selected = i == cur
+                      b.setBackgroundColor(if (selected) Color.parseColor("#1976D2") else Color.parseColor("#ECEFF1"))
+                      b.setTextColor(if (selected) Color.WHITE else Color.BLACK)
+                      b.setOnClickListener {
+                          sp.edit().putInt(key, i).apply()
+                          for (j in btns.indices) {
+                              val sb = btns[j]
+                              val sel = j == i
+                              sb.setBackgroundColor(if (sel) Color.parseColor("#1976D2") else Color.parseColor("#ECEFF1"))
+                              sb.setTextColor(if (sel) Color.WHITE else Color.BLACK)
+                          }
+                          onChange?.invoke(i)
+                      }
+                      btns.add(b)
+                      row.addView(b)
+                  }
+                  root.addView(row)
+              }
+
               override fun onCreate(s: Bundle?) {
                   super.onCreate(s)
                   sp = getSharedPreferences("d", 0)
@@ -242,6 +274,45 @@ jobs:
                   root.addView(btn("Xem vùng quét (5 giây)") { previewBox() })
                   root.addView(label("Vị trí bản dịch"))
                   root.addView(spinner(arrayOf("Ngay trên vùng quét", "Đầu màn hình"), "pos"))
+
+                  // ====== PHẦN THÊM MỚI: HIỂN THỊ PHỤ ĐỀ ======
+                  root.addView(label("Hiển thị phụ đề"))
+
+                  chipGroup(root, "Font chữ", arrayOf("Mặc định", "Không chân", "Có chân", "Đậm"), "font", 0)
+                  chipGroup(root, "Màu chữ", arrayOf("Trắng", "Vàng", "Xanh nhạt"), "color", 0)
+                  chipGroup(root, "Viền chữ đen", arrayOf("Bật", "Tắt"), "stroke", 0)
+                  chipGroup(root, "Nền sau chữ", arrayOf("Bật", "Tắt"), "bg", 0)
+
+                  // Độ đậm nền: 0..100, mặc định 78
+                  val bgAlphaTv = label("")
+                  val bgAlphaSb = SeekBar(this)
+                  bgAlphaSb.max = 100
+                  val curAlpha = sp.getInt("bgAlpha", 78)
+                  bgAlphaSb.progress = curAlpha
+                  bgAlphaTv.text = "Độ đậm nền: $curAlpha %"
+                  bgAlphaSb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                      override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                          sp.edit().putInt("bgAlpha", p).apply()
+                          bgAlphaTv.text = "Độ đậm nền: $p %"
+                      }
+                      override fun onStartTrackingTouch(s: SeekBar?) {}
+                      override fun onStopTrackingTouch(s: SeekBar?) {}
+                  })
+                  root.addView(bgAlphaTv)
+                  root.addView(bgAlphaSb)
+
+                  chipGroup(root, "Màu nền", arrayOf("Đen", "Xám"), "bgColor", 0)
+
+                  // Nền mờ kính: giữ nguyên text như ảnh, không bật (đã tắt)
+                  val glassNote = TextView(this)
+                  glassNote.text = "Nền mờ kính: chưa có trên điện thoại (bản 14 làm nhòe cả màn hình nên đã tắt)"
+                  glassNote.setTextColor(Color.GRAY)
+                  root.addView(glassNote)
+                  sp.edit().putInt("glass", 0).apply()
+
+                  chipGroup(root, "Song ngữ (câu gốc nhỏ phía trên bản dịch)", arrayOf("Bật", "Tắt"), "bilingual", 1)
+                  // ====== HẾT PHẦN THÊM MỚI ======
+
                   root.addView(label("Bước 4: Bắt đầu"))
                   root.addView(btn("▶ Bắt đầu dịch") { start() })
                   root.addView(btn("■ Dừng") {
@@ -390,6 +461,7 @@ jobs:
           import android.graphics.Bitmap
           import android.graphics.Color
           import android.graphics.PixelFormat
+          import android.graphics.Typeface
           import android.graphics.drawable.GradientDrawable
           import android.graphics.drawable.Icon
           import android.hardware.display.DisplayManager
@@ -444,6 +516,15 @@ jobs:
               private var busy = false
               private var running = false
               private var floatingOn = true
+
+              // Style phụ đề
+              private var fontIdx = 0
+              private var colorIdx = 0
+              private var strokeOn = true
+              private var bgOn = true
+              private var bgAlpha = 78
+              private var bgColorIdx = 0
+              private var bilingual = false
 
               override fun onBind(i: Intent?): IBinder? = null
 
@@ -515,6 +596,13 @@ jobs:
                   pos = sp.getInt("pos", 0)
                   script = sp.getInt("script", 0)
                   tgt = MainActivity.CODES[sp.getInt("tgt", 0)]
+                  fontIdx = sp.getInt("font", 0)
+                  colorIdx = sp.getInt("color", 0)
+                  strokeOn = sp.getInt("stroke", 0) == 0
+                  bgOn = sp.getInt("bg", 0) == 0
+                  bgAlpha = sp.getInt("bgAlpha", 78)
+                  bgColorIdx = sp.getInt("bgColor", 0)
+                  bilingual = sp.getInt("bilingual", 1) == 0
                   rec = when (script) {
                       1 -> TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
                       2 -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
@@ -542,14 +630,46 @@ jobs:
                   dpi = dm.densityDpi
               }
 
-              private fun makeOverlay() {
-                  val t = TextView(this)
-                  t.setTextColor(Color.WHITE)
-                  t.textSize = sz.toFloat()
-                  t.setBackgroundColor(0xCC000000.toInt())
+              private fun applyStyle(t: TextView) {
+                  // Font
+                  t.typeface = when (fontIdx) {
+                      1 -> Typeface.SANS_SERIF
+                      2 -> Typeface.SERIF
+                      3 -> Typeface.DEFAULT_BOLD
+                      else -> Typeface.DEFAULT
+                  }
+                  // Màu chữ
+                  t.setTextColor(
+                      when (colorIdx) {
+                          1 -> Color.YELLOW
+                          2 -> Color.parseColor("#B3E5FC")
+                          else -> Color.WHITE
+                      }
+                  )
+                  // Viền chữ đen (shadow)
+                  if (strokeOn) {
+                      t.setShadowLayer(3f, 0f, 0f, Color.BLACK)
+                  } else {
+                      t.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                  }
+                  // Nền sau chữ
+                  if (bgOn) {
+                      val alpha = (bgAlpha * 255 / 100)
+                      val base = if (bgColorIdx == 1) Color.GRAY else Color.BLACK
+                      val color = Color.argb(alpha, Color.red(base), Color.green(base), Color.blue(base))
+                      t.setBackgroundColor(color)
+                  } else {
+                      t.setBackgroundColor(Color.TRANSPARENT)
+                  }
                   t.setPadding(24, 10, 24, 10)
                   t.gravity = Gravity.CENTER
-                  t.maxLines = 4
+                  t.maxLines = 6
+              }
+
+              private fun makeOverlay() {
+                  val t = TextView(this)
+                  t.textSize = sz.toFloat()
+                  applyStyle(t)
                   t.visibility = View.GONE
                   ov = t
                   val lp = WindowManager.LayoutParams(
@@ -776,7 +896,7 @@ jobs:
                       return
                   }
                   if (src == tgt) {
-                      show(t)
+                      show(if (bilingual) t else t)
                       busy = false
                       return
                   }
@@ -788,7 +908,11 @@ jobs:
                       .addOnSuccessListener {
                           tr.translate(t)
                               .addOnSuccessListener { o ->
-                                  show(o)
+                                  if (bilingual) {
+                                      show(t + "\n" + o)
+                                  } else {
+                                      show(o)
+                                  }
                                   busy = false
                               }
                               .addOnFailureListener { busy = false }
